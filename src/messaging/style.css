@@ -17,11 +17,19 @@
 .message-bubble.own { background: mix(@card_bg_color,@accent_bg_color,.16); border-radius: 16px 16px 5px 16px; }
 .message-author { color: @accent_color; font-weight: bold; font-size: .9em; }
 .message-meta { color: alpha(@window_fg_color,.65); font-size: .8em; }
-.composer-shell { color: @view_fg_color; background: @view_bg_color; padding: 10px 16px 12px; }
-.composer { background: @card_bg_color; border-radius: 12px; padding: 4px 8px; outline: 2px solid transparent; outline-offset: -2px; }
+/* Composer rules copied verbatim from Monogram Desktop assets/style.css. */
+.composer-shell { background: @view_bg_color; border: none; box-shadow: none; padding: 8px; }
+.composer { background: @card_bg_color; border: none; border-radius: 12px; box-shadow: none; padding: 4px; outline: 2px solid transparent; outline-offset: -2px; transition: outline-color 200ms ease; }
 .composer:focus-within { outline-color: alpha(@accent_color,.5); }
 .composer scrolledwindow, .composer textview, .composer textview text { background: transparent; border: none; box-shadow: none; outline: none; }
+.composer scrolledwindow undershoot { background: none; box-shadow: none; }
+.composer textview { padding: 0; color: @window_fg_color; }
+.composer textview text { color: @window_fg_color; }
+.composer button, .composer menubutton button { min-height: 28px; min-width: 28px; padding: 0; }
 .send { border-radius: 50%; min-width: 36px; min-height: 36px; padding: 0; }
+/* Pair the custom view background with its foreground in either color scheme. */
+.composer-shell { color: @view_fg_color; }
+.attachment-preview-strip { background: transparent; padding: 6px 4px 2px; }
 .file-chip { background: alpha(@accent_bg_color,.10); border-radius: 10px; padding: 5px 10px; }
 .attachment-file { min-width: 0; }
 .composer-status { font-size: .85em; }

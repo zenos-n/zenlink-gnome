@@ -98,9 +98,11 @@ app.connect('activate', () => {
             window.composer.buffer.text = 'Reply via phone app';
             await window.send();
             check(synthetic.replies[0].uuid === 'original-remote-input' && synthetic.sms.sent.length === 1, 'RCS reply never becomes SMS');
+            const disconnectStarted = GLib.get_monotonic_time();
             synthetic.device.connected = false;
             await window.refresh();
-            check(!window.sendButton.sensitive && window.banner.revealed, 'Disconnected send disabled');
+            await wait(() => !window.sendButton.sensitive && window.banner.revealed);
+            check((GLib.get_monotonic_time() - disconnectStarted) / 1000 < 400, 'Disconnected feedback under400ms');
             synthetic.device.connected = true;
             synthetic.bridge.removeReply('google-reply');
             await window.refresh();
@@ -120,6 +122,34 @@ app.connect('activate', () => {
                 check(window.split.collapsed, 'Narrow window collapses sidebar');
                 check(window.sendButton.get_mapped() && window.composer.get_width() > 60, 'Narrow composer remains usable');
             }
+            // Real SMS bodies may end with blank lines; trim the display, never cached data.
+            const padded = 'First line\nSecond line\n\nAnother paragraph\n\n';
+            synthetic.sms.threads['1'][0].body = padded;
+            await window.refresh();
+            await delay(100);
+            const find = (widget, css) => {
+                if (widget.has_css_class(css)) return widget;
+                for (let child = widget.get_first_child(); child; child = child.get_next_sibling()) {
+                    const match = find(child, css); if (match) return match;
+                }
+                return null;
+            };
+            const text = find(window.messageList, 'message-text');
+            const bubble = find(window.messageList, 'message-bubble');
+            const meta = find(window.messageList, 'message-meta');
+            check(!find(window.chatList, 'chat-preview').get_text().includes('\n'), 'Conversation previews stay on one line');
+            check(text.get_text() === padded.trimEnd() && synthetic.sms.threads['1'][0].body === padded, 'Display trims trailing blank lines without changing message data');
+            check(bubble.get_height() <= text.get_height() + meta.get_height() + 32, 'Bubble has compact padding without vertical stretching');
+            window.composer.buffer.text = '';
+            await delay(100);
+            check(window.composerBox.get_height() <= 44 && !window.feedback.visible, 'Empty Monogram composer remains compact without a permanent footer');
+            check(window.sendButton.get_parent() !== window.composerBox && window.sendButton.child.file.endsWith('paper-plane-symbolic.svg'), 'Original Monogram plane sits outside the input');
+            window.composer.buffer.text = Array(30).fill('Wrapped line').join('\n');
+            await delay(100);
+            check(window.inputScroll.get_height() <= 108 && window.inputScroll.vscrollbar_policy === Gtk.PolicyType.AUTOMATIC, 'Multiline composer caps at Monogram height');
+            window.composer.buffer.text = '';
+            await delay(100);
+            check(window.composerBox.get_height() <= 44, 'Composer shrinks back after a multiline draft');
             if (GLib.getenv('ZENLINK_UI_SCREENSHOT')) {
                 await delay(150);
                 const paintable = new Gtk.WidgetPaintable({widget: window});

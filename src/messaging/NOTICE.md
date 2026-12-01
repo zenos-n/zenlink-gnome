@@ -1,7 +1,8 @@
 # ZenLink Messages presentation
 
 The compact conversation list, message bubbles and composer are adapted from
-Monogram Desktop's `src/ui.rs`, `src/widgets.rs` and `assets/style.css`:
+Monogram Desktop's `src/ui.rs`, `src/widgets.rs`, `assets/style.css` and the unmodified
+`assets/paper-plane-symbolic.svg`:
 https://github.com/doromiert/monogram-desktop
 
 Copyright Monogram Desktop contributors. The source manifest declares

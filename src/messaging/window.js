@@ -20,7 +20,7 @@ function label(text, css = '') {
     return new Gtk.Label({label: String(text || ''), xalign: 0, css_classes: css.split(' ').filter(Boolean)});
 }
 function button(icon, title) {
-    const widget = new Gtk.Button({icon_name: icon, tooltip_text: title, css_classes: ['flat']});
+    const widget = new Gtk.Button({icon_name: icon, tooltip_text: title, valign: Gtk.Align.CENTER, css_classes: ['flat']});
     widget.update_property([Gtk.AccessibleProperty.LABEL], [title]);
     return widget;
 }
@@ -41,6 +41,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         this._selectionGeneration = 0;
         this._threadsRevision = 0;
         this._loadingFiles = false;
+        this._listFactories = [];
         this._closed = false;
         const schema = Gio.SettingsSchemaSource.get_default().lookup('org.zenos.ZenLink.Messaging', true);
         if (schema) {
@@ -60,9 +61,13 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
                 this._persistDrafts();
             }
             this._closed = true;
+            // Release list rows while JS callbacks are still valid, before GObject GC.
+            for (const list of [this.chatList, this.messageList]) { list.model = null; list.factory = null; }
+            for (const [factory, bind, unbind] of this._listFactories) { factory.disconnect(bind); factory.disconnect(unbind); }
+            this._listFactories = [];
             this.cancel.cancel();
             if (this.proxy && this._signalId) this.proxy.disconnect(this._signalId);
-            for (const source of [this._refreshSource, this._draftSource]) if (source) GLib.source_remove(source);
+            for (const source of [this._refreshSource, this._draftSource, this._composerHeightSource]) if (source) GLib.source_remove(source);
             for (const pending of this.pending.values()) if (pending.timeout) GLib.source_remove(pending.timeout);
             return false;
         });
@@ -114,8 +119,9 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         this.filtered = new Gtk.FilterListModel({model: this.chatStore, filter: this.chatFilter});
         this.chatSelection = new Gtk.SingleSelection({model: this.filtered, autoselect: false, can_unselect: true});
         const chatFactory = new Gtk.SignalListItemFactory();
-        chatFactory.connect('bind', (factory, item) => item.set_child(this._chatRow(item.item.record)));
-        chatFactory.connect('unbind', (factory, item) => item.set_child(null));
+        const chatBind = chatFactory.connect('bind', (factory, item) => item.set_child(this._chatRow(item.item.record)));
+        const chatUnbind = chatFactory.connect('unbind', (factory, item) => item.set_child(null));
+        this._listFactories.push([chatFactory, chatBind, chatUnbind]);
         this.chatList = new Gtk.ListView({model: this.chatSelection, factory: chatFactory, single_click_activate: true, css_classes: ['chat-list'], vexpand: true});
         this.chatList.connect('activate', (list, position) => this.openConversation(this.filtered.get_item(position).record));
         this.search.connect('search-changed', () => this.chatFilter.changed(Gtk.FilterChange.DIFFERENT));
@@ -144,59 +150,75 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         messagePane.append(this.older);
         this.messageStore = new Gio.ListStore({item_type: Item});
         const messageFactory = new Gtk.SignalListItemFactory();
-        messageFactory.connect('bind', (factory, item) => {
+        const messageBind = messageFactory.connect('bind', (factory, item) => {
             item._cancel = new Gio.Cancellable();
             item.set_child(this._messageRow(item.item.record, item._cancel));
         });
-        messageFactory.connect('unbind', (factory, item) => { item._cancel?.cancel(); item.set_child(null); });
+        const messageUnbind = messageFactory.connect('unbind', (factory, item) => { item._cancel?.cancel(); item.set_child(null); });
+        this._listFactories.push([messageFactory, messageBind, messageUnbind]);
         this.messageList = new Gtk.ListView({model: new Gtk.NoSelection({model: this.messageStore}), factory: messageFactory,
             css_classes: ['messages'], single_click_activate: false});
         this.messageScroll = new Gtk.ScrolledWindow({child: this.messageList, hscrollbar_policy: Gtk.PolicyType.NEVER, vexpand: true});
         messagePane.append(this.messageScroll);
         this.pages.add_named(messagePane, 'messages');
-        conversation.content = this.pages;
+        const conversationContent = box(true);
+        conversationContent.append(this.pages);
+        conversation.content = conversationContent;
 
-        const composerShell = box(true, 6);
+        const composerShell = box(true);
         composerShell.add_css_class('composer-shell');
-        this.chips = box(true, 4);
-        composerShell.append(this.chips);
-        const composerBox = box(false, 6);
+        const line = box(false, 8);
+        const composerBox = box(true, 2);
+        composerBox.hexpand = true;
+        composerBox.valign = Gtk.Align.CENTER;
         composerBox.add_css_class('composer');
+        this.composerBox = composerBox;
+        this.chips = box(false, 6);
+        this.chips.visible = false;
+        const attachments = new Gtk.ScrolledWindow({child: this.chips, hscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+            vscrollbar_policy: Gtk.PolicyType.NEVER, propagate_natural_height: true});
+        attachments.add_css_class('attachment-preview-strip');
+        this.chips.bind_property('visible', attachments, 'visible', GObject.BindingFlags.SYNC_CREATE);
+        composerBox.append(attachments);
+        const composerRow = box(false, 2);
         this.attachButton = button('mail-attachment-symbolic', 'Attach Files');
         this.attachButton.connect('clicked', () => this.chooseFiles());
-        composerBox.append(this.attachButton);
-        const inputOverlay = new Gtk.Overlay({hexpand: true});
-        this.composer = new Gtk.TextView({wrap_mode: Gtk.WrapMode.WORD_CHAR, accepts_tab: false, top_margin: 10, bottom_margin: 10,
+        composerRow.append(this.attachButton);
+        this.composer = new Gtk.TextView({wrap_mode: Gtk.WrapMode.WORD_CHAR, accepts_tab: false, top_margin: 6, bottom_margin: 6,
             left_margin: 4, right_margin: 4, hexpand: true});
         this.composer.update_property([Gtk.AccessibleProperty.LABEL], ['Message']);
-        inputOverlay.child = new Gtk.ScrolledWindow({child: this.composer, propagate_natural_height: true, max_content_height: 160,
-            min_content_height: 42, hscrollbar_policy: Gtk.PolicyType.NEVER});
-        this.placeholder = label('Write a message…', 'dim-label');
-        this.placeholder.halign = Gtk.Align.START;
-        this.placeholder.valign = Gtk.Align.START;
-        this.placeholder.margin_top = 10;
-        this.placeholder.margin_start = 4;
-        this.placeholder.can_target = false;
-        inputOverlay.add_overlay(this.placeholder);
-        composerBox.append(inputOverlay);
+        this.inputScroll = new Gtk.ScrolledWindow({child: this.composer, propagate_natural_height: false, max_content_height: 108,
+            min_content_height: 32, hexpand: true, hscrollbar_policy: Gtk.PolicyType.NEVER, vscrollbar_policy: Gtk.PolicyType.AUTOMATIC});
+        this.inputScroll.vadjustment.connect('changed', () => this._queueComposerHeight());
+        const input = new Gtk.Overlay({child: this.inputScroll, hexpand: true});
+        this.placeholder = new Gtk.Label({label: 'Message…', xalign: 0, halign: Gtk.Align.FILL, valign: Gtk.Align.CENTER,
+            margin_start: 4, can_target: false, css_classes: ['dim-label']});
+        input.add_overlay(this.placeholder);
+        composerRow.append(input);
         const emoji = new Gtk.EmojiChooser();
-        const emojiButton = new Gtk.MenuButton({icon_name: 'face-smile-symbolic', tooltip_text: 'Emoji', popover: emoji, css_classes: ['flat']});
+        const emojiButton = new Gtk.MenuButton({icon_name: 'face-smile-symbolic', tooltip_text: 'Emoji', popover: emoji,
+            valign: Gtk.Align.CENTER, css_classes: ['flat']});
         emoji.connect('emoji-picked', (chooser, text) => this.composer.buffer.insert_at_cursor(text, -1));
-        composerBox.append(emojiButton);
+        composerRow.append(emojiButton);
+        composerBox.append(composerRow);
+        line.append(composerBox);
         this.sendButton = button('mail-send-symbolic', 'Send Message');
-        this.sendButton.valign = Gtk.Align.CENTER;
         this.sendButton.remove_css_class('flat');
         this.sendButton.add_css_class('suggested-action');
         this.sendButton.add_css_class('send');
+        const plane = new Gtk.Image({file: Gio.File.new_for_uri(import.meta.url).get_parent().get_child('paper-plane-symbolic.svg').get_path(), pixel_size: 20});
+        this.sendButton.child = plane;
         this.sendButton.connect('clicked', () => this.send());
-        composerBox.append(this.sendButton);
-        composerShell.append(composerBox);
-        this.feedback = label('SMS and MMS. Phone-app replies appear with their app name.', 'dim-label composer-status');
+        line.append(this.sendButton);
+        composerShell.append(line);
+        this.feedback = label('', 'dim-label composer-status');
         this.feedback.wrap = true;
+        this.feedback.visible = false;
         composerShell.append(this.feedback);
-        conversation.add_bottom_bar(composerShell);
+        // Monogram keeps the editor out of ToolbarView's draggable WindowHandle.
+        conversationContent.append(composerShell);
         this.split.content = new Adw.NavigationPage({title: 'Conversation', child: conversation});
-        this.composer.buffer.connect('changed', () => { this._updateComposer(); this._saveDraft(); });
+        this.composer.buffer.connect('changed', () => { this._updateComposer(); this._queueComposerHeight(); this._saveDraft(); });
         const keys = new Gtk.EventControllerKey();
         keys.connect('key-pressed', (controller, key, keycode, state) => {
             if ((key === Gdk.KEY_Return || key === Gdk.KEY_KP_Enter) && !(state & Gdk.ModifierType.SHIFT_MASK)) { this.send(); return true; }
@@ -259,6 +281,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         const state = JSON.parse(await this.call('GetState'));
         if (this._closed || revision !== this._threadsRevision) return;
         this.state = state;
+        this._updateComposer();
         this.sidebarStatus.label = state.name || 'Phone';
         this.banner.title = !state.paired ? 'Pair this phone to read messages.' : !state.connected ? 'Phone disconnected. Cached messages are available.' : '';
         this.banner.revealed = !state.connected || !state.paired;
@@ -295,8 +318,10 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         titles.hexpand = true;
         const name = label(record.title, 'chat-name');
         name.ellipsize = Pango.EllipsizeMode.END;
-        const preview = label(`${record.kind === 'phone' ? `${record.appName} · ` : ''}${record.preview || 'Attachment'}`, 'chat-preview');
+        name.single_line_mode = true;
+        const preview = label(`${record.kind === 'phone' ? `${record.appName} · ` : ''}${String(record.preview || 'Attachment').replace(/\s+/g, ' ').trim()}`, 'chat-preview');
         preview.ellipsize = Pango.EllipsizeMode.END;
+        preview.single_line_mode = true;
         titles.append(name); titles.append(preview); row.append(titles);
         const end = box(true, 6);
         end.append(label(time(record.date), 'chat-time'));
@@ -363,7 +388,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
             this.status('Loading messages…');
             await this.loadMessages();
         } else {
-            this.status('SMS or MMS · Add an attachment for MMS.');
+            this.status('');
             this._renderMessages();
         }
     }
@@ -382,7 +407,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
             this.older.visible = this.offset < result.total;
             this._reconcilePending();
             this._renderMessages(!older && !refreshing);
-            if (!refreshing) this.status(this.active.kind === 'phone' ? 'Live notification replies use the phone app’s transport. Text only.' : 'SMS / MMS · Carrier attachment limits may apply.');
+            if (!refreshing) this.status('');
         } catch (e) { this.error(e); }
     }
 
@@ -412,10 +437,14 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         const own = message.type !== 1;
         const outer = box(false, 8);
         outer.add_css_class('message-row');
+        outer.valign = Gtk.Align.START;
+        outer.vexpand = false;
         outer.margin_start = own ? 56 : 8;
         outer.margin_end = own ? 8 : 56;
         outer.margin_top = 4; outer.margin_bottom = 4;
-        const bubble = box(true, 6);
+        const bubble = box(true);
+        bubble.valign = Gtk.Align.START;
+        bubble.vexpand = false;
         bubble.halign = own ? Gtk.Align.END : Gtk.Align.START;
         bubble.hexpand = true;
         bubble.add_css_class('message-bubble');
@@ -424,7 +453,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
             bubble.append(label(message.sender || message.addresses?.[0]?.address, 'message-author'));
         if (message.body) {
             const body = label('', 'message-text');
-            body.label = URI.linkify(message.body);
+            body.label = URI.linkify(message.body.trimEnd());
             body.use_markup = true;
             body.wrap = true;
             body.wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -469,6 +498,29 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         return outer;
     }
 
+    _queueComposerHeight() {
+        if (this._composerHeightSource || this._closed) return;
+        this._composerHeightSource = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._composerHeightSource = 0;
+            this._syncComposerHeight();
+            this.inputScroll.add_tick_callback(() => { if (!this._closed) this._syncComposerHeight(); return GLib.SOURCE_REMOVE; });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _syncComposerHeight() {
+        const end = this.composer.get_iter_location(this.composer.buffer.get_end_iter());
+        const height = end.y + end.height + this.composer.top_margin + this.composer.bottom_margin;
+        const viewport = Math.max(32, Math.min(108, height));
+        if (this.inputScroll.min_content_height !== viewport) this.inputScroll.min_content_height = viewport;
+        const policy = height > 108 ? Gtk.PolicyType.AUTOMATIC : Gtk.PolicyType.NEVER;
+        if (this.inputScroll.vscrollbar_policy !== policy) this.inputScroll.vscrollbar_policy = policy;
+        if (height <= 108) {
+            this.inputScroll.vadjustment.value = this.inputScroll.vadjustment.lower;
+            this.composer.scroll_to_iter(this.composer.buffer.get_start_iter(), 0, true, 0, 0);
+        }
+    }
+
     _updateComposer() {
         const liveReply = this.active?.kind !== 'phone' || this.state.conversations.some(c => c.id === this.active.id);
         const available = Boolean(this.active && this.state.paired && this.state.connected && liveReply && (this.active.kind === 'phone' || this.state.sms));
@@ -477,7 +529,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         this.sendButton.sensitive = available && !this._loadingFiles && Boolean(this.composer.buffer.text.trim() || this._draft().attachments.length);
         this.placeholder.visible = !this.composer.buffer.text;
     }
-    status(text) { if (!this._closed) this.feedback.label = text; }
+    status(text) { if (!this._closed) { this.feedback.label = text; this.feedback.visible = Boolean(text); } }
     error(error) {
         if (this._closed || this.cancel.is_cancelled()) return;
         Gio.DBusError.strip_remote_error(error);
