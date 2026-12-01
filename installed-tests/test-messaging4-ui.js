@@ -139,6 +139,8 @@ app.connect('activate', () => {
             const meta = find(window.messageList, 'message-meta');
             check(!find(window.chatList, 'chat-preview').get_text().includes('\n'), 'Conversation previews stay on one line');
             check(text.get_text() === padded.trimEnd() && synthetic.sms.threads['1'][0].body === padded, 'Display trims trailing blank lines without changing message data');
+            const [placed, bubbleBounds] = bubble.compute_bounds(window.messageScroll);
+            check(placed && bubbleBounds.get_y() + bubbleBounds.get_height() >= window.messageScroll.get_height() - 32, 'Short conversation anchors to the bottom above the composer');
             check(bubble.get_height() <= text.get_height() + meta.get_height() + 32, 'Bubble has compact padding without vertical stretching');
             window.composer.buffer.text = '';
             await delay(100);
@@ -160,6 +162,24 @@ app.connect('activate', () => {
                 window.get_renderer().render_texture(node, bounds).save_to_png(GLib.getenv('ZENLINK_UI_SCREENSHOT'));
 
             }
+            const original = synthetic.sms.threads['1'][0];
+            synthetic.sms.threads['1'] = Array.from({length: 120}, (_, i) => ({...original,
+                _id: 10000 + i, date: Date.now() - (120 - i) * 1000, body: `History message ${i}`}));
+            await window.openConversation(window.state.conversations.find(c => c.id === '1'));
+            await delay(100);
+            const adjustment = window.messageScroll.vadjustment;
+            const atBottom = () => adjustment.value + adjustment.page_size >= adjustment.upper - 32;
+            check(atBottom() && window.messages[0]._id === 10070 && window.messages.at(-1)._id === 10119, 'Long conversation opens at newest messages in chronological order');
+            adjustment.value = 0;
+            synthetic.sms.threads['1'].push({...original, _id: 10120, date: Date.now(), body: 'New message while reading history'});
+            await window.refresh();
+            await delay(100);
+            check(!atBottom(), 'Incoming message does not pull the reader away from older history');
+            adjustment.value = adjustment.upper - adjustment.page_size;
+            synthetic.sms.threads['1'].push({...original, _id: 10121, date: Date.now() + 1, body: 'New message at the bottom'});
+            await window.refresh();
+            await delay(100);
+            check(atBottom() && window.messages.at(-1)._id === 10121, 'Incoming message stays anchored when already at the bottom');
             await window.applyOpening({serial: 10, addresses: [{address: '+48111111111'}], body: 'URI prefilled draft'});
             check(window.composer.buffer.text === 'URI prefilled draft', 'SMS URI prefill survives async thread resolution');
             await window.applyOpening({serial: 11, thread: '2'});

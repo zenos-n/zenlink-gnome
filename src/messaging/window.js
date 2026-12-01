@@ -42,6 +42,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         this._threadsRevision = 0;
         this._loadingFiles = false;
         this._listFactories = [];
+        this._imageLoads = new Map();
         this._closed = false;
         const schema = Gio.SettingsSchemaSource.get_default().lookup('org.zenos.ZenLink.Messaging', true);
         if (schema) {
@@ -63,8 +64,12 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
             this._closed = true;
             // Release list rows while JS callbacks are still valid, before GObject GC.
             for (const list of [this.chatList, this.messageList]) { list.model = null; list.factory = null; }
-            for (const [factory, bind, unbind] of this._listFactories) { factory.disconnect(bind); factory.disconnect(unbind); }
+            for (const [factory, bind] of this._listFactories) factory.disconnect(bind);
+            for (const cancellable of this._imageLoads.keys()) cancellable.cancel();
+            this._imageLoads.clear();
             this._listFactories = [];
+            if (this._bottomTick) this.messageList.remove_tick_callback(this._bottomTick);
+            this._bottomTick = 0;
             this.cancel.cancel();
             if (this.proxy && this._signalId) this.proxy.disconnect(this._signalId);
             for (const source of [this._refreshSource, this._draftSource, this._composerHeightSource]) if (source) GLib.source_remove(source);
@@ -120,8 +125,7 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         this.chatSelection = new Gtk.SingleSelection({model: this.filtered, autoselect: false, can_unselect: true});
         const chatFactory = new Gtk.SignalListItemFactory();
         const chatBind = chatFactory.connect('bind', (factory, item) => item.set_child(this._chatRow(item.item.record)));
-        const chatUnbind = chatFactory.connect('unbind', (factory, item) => item.set_child(null));
-        this._listFactories.push([chatFactory, chatBind, chatUnbind]);
+        this._listFactories.push([chatFactory, chatBind]);
         this.chatList = new Gtk.ListView({model: this.chatSelection, factory: chatFactory, single_click_activate: true, css_classes: ['chat-list'], vexpand: true});
         this.chatList.connect('activate', (list, position) => this.openConversation(this.filtered.get_item(position).record));
         this.search.connect('search-changed', () => this.chatFilter.changed(Gtk.FilterChange.DIFFERENT));
@@ -151,14 +155,20 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         this.messageStore = new Gio.ListStore({item_type: Item});
         const messageFactory = new Gtk.SignalListItemFactory();
         const messageBind = messageFactory.connect('bind', (factory, item) => {
+            item._cancel?.cancel();
             item._cancel = new Gio.Cancellable();
             item.set_child(this._messageRow(item.item.record, item._cancel));
         });
-        const messageUnbind = messageFactory.connect('unbind', (factory, item) => { item._cancel?.cancel(); item.set_child(null); });
-        this._listFactories.push([messageFactory, messageBind, messageUnbind]);
+        this._listFactories.push([messageFactory, messageBind]);
         this.messageList = new Gtk.ListView({model: new Gtk.NoSelection({model: this.messageStore}), factory: messageFactory,
-            css_classes: ['messages'], single_click_activate: false});
+            css_classes: ['messages'], single_click_activate: false, valign: Gtk.Align.END});
         this.messageScroll = new Gtk.ScrolledWindow({child: this.messageList, hscrollbar_policy: Gtk.PolicyType.NEVER, vexpand: true});
+        const reading = new Gtk.EventControllerScroll({flags: Gtk.EventControllerScrollFlags.VERTICAL});
+        reading.connect('scroll', (controller, dx, dy) => {
+            if (dy < 0 && this._bottomTick) { this.messageList.remove_tick_callback(this._bottomTick); this._bottomTick = 0; }
+            return false;
+        });
+        this.messageScroll.add_controller(reading);
         messagePane.append(this.messageScroll);
         this.pages.add_named(messagePane, 'messages');
         const conversationContent = box(true);
@@ -430,7 +440,18 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
         const adjustment = this.messageScroll.vadjustment;
         const atBottom = adjustment.value + adjustment.page_size >= adjustment.upper - 64;
         this.messageStore.splice(0, this.messageStore.get_n_items(), records.map(record => new Item(record)));
-        if ((scroll || atBottom) && records.length) this.messageList.scroll_to(records.length - 1, Gtk.ListScrollFlags.NONE, null);
+        if (this._bottomTick) this.messageList.remove_tick_callback(this._bottomTick);
+        this._bottomTick = 0;
+        if ((scroll || atBottom) && records.length) {
+            // ListView refines row heights after layout; settle at the bottom across frames.
+            let frames = 0;
+            this._bottomTick = this.messageList.add_tick_callback(() => {
+                adjustment.value = Math.max(adjustment.lower, adjustment.upper - adjustment.page_size);
+                if (++frames < 3) return GLib.SOURCE_CONTINUE;
+                this._bottomTick = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+        }
     }
 
     _messageRow(message, cancellable) {
@@ -472,10 +493,15 @@ export const Window = GObject.registerClass(class ZenLinkMessagesWindow extends 
                     bubble.prepend(picture);
                     try {
                         const stream = Gio.MemoryInputStream.new_from_bytes(new GLib.Bytes(GLib.base64_decode(part.encoded_thumbnail)));
+                        this._imageLoads.set(cancellable, (this._imageLoads.get(cancellable) || 0) + 1);
                         GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, 280, 180, true, cancellable, (object, result) => {
                             try { const image = GdkPixbuf.Pixbuf.new_from_stream_finish(result); if (!cancellable.is_cancelled()) picture.paintable = Gdk.Texture.new_for_pixbuf(image); }
                             catch { /* A missing preview must not hide the file. */ }
-                            finally { stream.close_async(GLib.PRIORITY_DEFAULT, null, null); }
+                            finally {
+                                const remaining = (this._imageLoads.get(cancellable) || 1) - 1;
+                                if (remaining) this._imageLoads.set(cancellable, remaining); else this._imageLoads.delete(cancellable);
+                                stream.close_async(GLib.PRIORITY_DEFAULT, null, null);
+                            }
                         });
                     } catch { picture.visible = false; }
                 }
