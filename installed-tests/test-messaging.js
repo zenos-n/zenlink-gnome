@@ -18,6 +18,7 @@ rejects(() => messageRequest([], 'no recipients'));
 rejects(() => messageRequest(addresses, '', [{...image, fileName: '../bad'}]));
 rejects(() => messageRequest(addresses, '', [{...image, base64EncodedFile: '!abc'}]));
 rejects(() => messageRequest(addresses, '', [{...image, base64EncodedFile: 'A'.repeat(4 * (MAX_ATTACHMENT_BYTES / 3 + 1))}]));
+check(messageRequest(addresses, '', [{...image, base64EncodedFile: 'A'.repeat(4 * MAX_ATTACHMENT_BYTES / 3)}]).attachments.length === 1);
 check(messagePreview({body: '', attachments: [image]}) === 'Attachment');
 check(attachmentKey({part_id: 3, unique_identifier: 'photo.jpg'}) === '3:photo.jpg');
 rejects(() => attachmentKey({part_id: -1, unique_identifier: 'photo.jpg'}));

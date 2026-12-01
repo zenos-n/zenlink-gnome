@@ -331,7 +331,9 @@ describe('The sms plugin', function () {
         expect(conversation.entry.sensitive).toBeTrue();
         const coldMs = (GLib.get_monotonic_time() - started) / 1000;
         expect(coldMs).toBeLessThan(400);
-        const file = Utils.getDataFile('album.png');
+        const file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_cache_dir(), 'large-message.bin']));
+        GLib.mkdir_with_parents(GLib.get_user_cache_dir(), 0o700);
+        GLib.file_set_contents(file.get_path(), new Uint8Array(3 * 1024 * 1024).fill(120));
         const slowFile = {
             query_info_async(attributes, flags, priority, cancellable, callback) {
                 GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
@@ -355,6 +357,7 @@ describe('The sms plugin', function () {
         expect(conversation.status_label.label).toContain('Preparing');
         expect((GLib.get_monotonic_time() - preparationStart) / 1000).toBeLessThan(400);
         await preparing;
+        await file.delete_async(GLib.PRIORITY_DEFAULT, null);
         GLib.source_remove(heartbeat);
         expect(longestGap).toBeLessThan(400);
         expect(conversation._attachments.length).toBe(1);
