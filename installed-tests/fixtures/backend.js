@@ -465,8 +465,8 @@ export const Channel = GObject.registerClass({
         const connection = await client.connect_async(address, cancellable);
 
         // Start the transfer
-        const transferredSize = await connection.output_stream.splice_async(
-            target, connection.input_stream,
+        const transferredSize = await target.splice_async(
+            connection.input_stream,
             (Gio.OutputStreamSpliceFlags.CLOSE_SOURCE |
              Gio.OutputStreamSpliceFlags.CLOSE_TARGET),
             GLib.PRIORITY_DEFAULT, cancellable);
@@ -509,7 +509,11 @@ export const Channel = GObject.registerClass({
             cancellable);
 
         // Accept the connection and configure the channel
-        const [, connection] = await Promise([sendPacket, acceptConnection]);
+        let connection;
+        try {
+            const results = await Promise.all([sendPacket, acceptConnection]);
+            [connection] = results[1];
+        } finally { listener.close(); }
 
         // Start the transfer
         const transferredSize = await connection.output_stream.splice_async(
@@ -517,6 +521,8 @@ export const Channel = GObject.registerClass({
             (Gio.OutputStreamSpliceFlags.CLOSE_SOURCE |
              Gio.OutputStreamSpliceFlags.CLOSE_TARGET),
             GLib.PRIORITY_DEFAULT, cancellable);
+        // Closing a bare socket output stream does not close its connection.
+        connection.close_async(GLib.PRIORITY_DEFAULT, null, null);
 
         if (transferredSize !== size) {
             throw new Gio.IOErrorEnum({

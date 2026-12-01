@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import Gdk from 'gi://Gdk';
+import GdkPixbuf from 'gi://GdkPixbuf';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
@@ -13,6 +15,7 @@ import system from 'system';
 import * as Contacts from './contacts.js';
 import * as Sms from '../plugins/sms.js';
 import * as URI from '../utils/uri.js';
+import * as MessageUtils from '../utils/messaging.js';
 import '../utils/ui.js';
 
 const Tweener = imports.tweener.tweener;
@@ -214,7 +217,7 @@ const ConversationMessage = GObject.registerClass({
     Template: 'resource:///org/zenos/ZenLink/ui/messaging-conversation-message.ui',
     Children: ['grid', 'avatar', 'sender-label', 'message-label'],
 }, class ConversationMessage extends Gtk.ListBoxRow {
-    _init(contact, message) {
+    _init(contact, message, plugin) {
         super._init();
 
         this.contact = contact;
@@ -222,7 +225,7 @@ const ConversationMessage = GObject.registerClass({
 
         // Sort properties
         this.sender = message.addresses[0].address || 'unknown';
-        this.message_label.label = URI.linkify(message.body);
+        this.message_label.label = URI.linkify(message.body || '');
         this.message_label.tooltip_text = getDetailedTime(message.date);
 
         // Add avatar for incoming messages
@@ -241,6 +244,68 @@ const ConversationMessage = GObject.registerClass({
         } else {
             this.message_label.get_style_context().add_class('message-out');
         }
+        this._cancellable = new Gio.Cancellable();
+        this.connect('destroy', () => this._cancellable.cancel());
+        const parts = Array.isArray(message.attachments) ? message.attachments.slice(0, 10) : [];
+        parts.forEach((part, index) => {
+            try { MessageUtils.attachmentKey(part); } catch { return; }
+            const button = new Gtk.Button({
+                label: _('Save %s').format(GLib.path_get_basename(part.unique_identifier)),
+                visible: true, halign: this.message_label.halign,
+                tooltip_text: part.mime_type || _('Attachment'),
+            });
+            this.grid.attach(button, 1, index + 2, 1, 1);
+            button.connect('clicked', () => this._saveAttachment(plugin, part, button));
+            // Thumbnails are bounded and decoded asynchronously at display size.
+            if (typeof part.encoded_thumbnail === 'string' && part.encoded_thumbnail.length <= 131072) {
+                try {
+                    const stream = Gio.MemoryInputStream.new_from_bytes(new GLib.Bytes(GLib.base64_decode(part.encoded_thumbnail)));
+                    GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, 240, 180, true,
+                        this._cancellable, (object, result) => {
+                            try {
+                                const pixbuf = GdkPixbuf.Pixbuf.new_from_stream_finish(result);
+                                if (this._cancellable.is_cancelled()) return;
+                                const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6, visible: true});
+                                box.add(new Gtk.Image({pixbuf, visible: true}));
+                                box.add(new Gtk.Label({label: button.label, visible: true, ellipsize: Pango.EllipsizeMode.MIDDLE}));
+                                button.get_child().destroy();
+                                button.add(box);
+                            } catch { /* The filename remains usable if its thumbnail cannot be decoded. */ }
+                            finally { stream.close_async(GLib.PRIORITY_DEFAULT, null, null); }
+                        });
+                } catch { /* A missing preview must not hide the attachment. */ }
+            }
+        });
+    }
+
+    _saveAttachment(plugin, part, button) {
+        const chooser = new Gtk.FileChooserNative({
+            title: _('Save Attachment'), transient_for: this.get_toplevel(),
+            action: Gtk.FileChooserAction.SAVE, accept_label: _('Save'), cancel_label: _('Cancel'),
+            do_overwrite_confirmation: true,
+        });
+        chooser.set_current_name(GLib.path_get_basename(part.unique_identifier).replace(/[\\\x00-\x1f]/g, '_'));
+        chooser.connect('response', async (dialog, response) => {
+            const target = response === Gtk.ResponseType.ACCEPT ? dialog.get_file() : null;
+            dialog.destroy();
+            if (!target || this._cancellable.is_cancelled()) return;
+            button.sensitive = false;
+            button.label = _('Downloading…');
+            try {
+                const file = await plugin.getAttachment(part);
+                await new Promise((resolve, reject) => file.copy_async(target, Gio.FileCopyFlags.OVERWRITE,
+                    GLib.PRIORITY_DEFAULT, this._cancellable, null, (f, result) => {
+                        try { f.copy_finish(result); resolve(); } catch (e) { reject(e); }
+                    }));
+                if (!this._cancellable.is_cancelled()) button.label = _('Saved');
+            } catch (e) {
+                if (!this._cancellable.is_cancelled()) {
+                    button.label = _('Try Again');
+                    button.tooltip_text = e.message;
+                }
+            } finally { if (!this._cancellable.is_cancelled()) button.sensitive = true; }
+        });
+        chooser.show();
     }
 
     _onActivateLink(label, uri) {
@@ -312,7 +377,7 @@ const Conversation = GObject.registerClass({
     Template: 'resource:///org/zenos/ZenLink/ui/messaging-conversation.ui',
     Children: [
         'entry', 'list', 'scrolled',
-        'pending', 'pending-box',
+        'pending', 'pending-box', 'attachments-box', 'status-label',
     ],
 }, class MessagingConversation extends Gtk.Grid {
 
@@ -322,6 +387,17 @@ const Conversation = GObject.registerClass({
             plugin: params.plugin,
         });
         Object.assign(this, params);
+        this._attachments = [];
+        this._pending = new Map();
+        this._cancellable = new Gio.Cancellable();
+        this._statusId = this.plugin.connect('send-status', (plugin, id, status, text) => {
+            const pending = this._pending.get(id);
+            if (!pending) return;
+            if (pending.timeout) GLib.source_remove(pending.timeout);
+            pending.timeout = 0;
+            pending.label.label = `${pending.text}\n${status === 'failed' ? _('Failed: %s').format(text) : _('Handed to phone')}`;
+            this.status_label.label = status === 'failed' ? text : _('Handed to phone; carrier delivery is not confirmed.');
+        });
 
         this.device.bind_property(
             'connected',
@@ -402,14 +478,6 @@ const Conversation = GObject.registerClass({
             this.contacts[address] = contact;
         }
 
-        // TODO: Mark the entry as insensitive for group messages
-        if (this.addresses.length > 1) {
-            this.entry.placeholder_text = _('Not available');
-            this.entry.secondary_icon_name = null;
-            this.entry.secondary_icon_tooltip_text = null;
-            this.entry.sensitive = false;
-            this.entry.tooltip_text = null;
-        }
     }
 
     get contacts() {
@@ -455,11 +523,15 @@ const Conversation = GObject.registerClass({
     }
 
     _onConnected(device) {
-        if (device.connected)
-            this.pending_box.foreach(msg => msg.destroy());
+        if (!device.connected)
+            this.status_label.label = _('Phone disconnected. Check the phone before resending pending messages.');
     }
 
     _onDestroy(conversation) {
+        conversation._cancellable.cancel();
+        conversation.plugin.disconnect(conversation._statusId);
+        for (const pending of conversation._pending.values())
+            if (pending.timeout) GLib.source_remove(pending.timeout);
         conversation.device.disconnect(conversation._connectedId);
         conversation._vadj.disconnect(conversation._scrolledId);
 
@@ -481,7 +553,70 @@ const Conversation = GObject.registerClass({
     }
 
     _onEntryChanged(entry) {
-        entry.secondary_icon_sensitive = (entry.text.length);
+        entry.secondary_icon_sensitive = Boolean(entry.text.trim() || this._attachments?.length);
+    }
+
+    _chooseAttachment() {
+        if (this._loadingAttachments) return;
+        const chooser = new Gtk.FileChooserNative({
+            title: _('Attach Files'), transient_for: this.get_toplevel(),
+            action: Gtk.FileChooserAction.OPEN, select_multiple: true,
+            accept_label: _('Attach'), cancel_label: _('Cancel'),
+        });
+        chooser.connect('response', (dialog, response) => {
+            const files = response === Gtk.ResponseType.ACCEPT ? dialog.get_files() : [];
+            dialog.destroy();
+            this._loadAttachments(files);
+        });
+        chooser.show();
+    }
+
+    async _loadAttachments(files) {
+        if (!files.length) return;
+        this._loadingAttachments = true;
+        this.status_label.label = _('Preparing attachments…');
+        this.entry.sensitive = false;
+        const prepared = [];
+        try {
+            if (this._attachments.length + files.length > MessageUtils.MAX_ATTACHMENTS)
+                throw new Error(_('Choose at most 10 attachments.'));
+            let remaining = MessageUtils.MAX_ATTACHMENT_BYTES - this._attachments.reduce((n, a) => n + a.size, 0);
+            for (const file of files) {
+                const part = await MessageUtils.readAttachment(file, remaining, this._cancellable);
+                prepared.push(part);
+                remaining -= part.size;
+            }
+            if (this._cancellable.is_cancelled()) return;
+            this._attachments.push(...prepared);
+            this._showAttachments();
+            this.status_label.label = _('MMS attachments ready. Carrier size limits and charges may apply.');
+        } catch (e) {
+            if (!this._cancellable.is_cancelled()) this.status_label.label = e.message;
+        } finally {
+            this._loadingAttachments = false;
+            if (!this._cancellable.is_cancelled()) {
+                this.entry.sensitive = this.device.connected;
+                this._onEntryChanged(this.entry);
+            }
+        }
+    }
+
+    _showAttachments() {
+        this.attachments_box.foreach(child => child.destroy());
+        for (const part of this._attachments) {
+            const row = new Gtk.Box({spacing: 6, visible: true});
+            row.add(new Gtk.Label({label: part.fileName, ellipsize: Pango.EllipsizeMode.MIDDLE, hexpand: true, xalign: 0, visible: true}));
+            const remove = new Gtk.Button({visible: true, tooltip_text: _('Remove Attachment')});
+            remove.add(new Gtk.Image({icon_name: 'window-close-symbolic', visible: true}));
+            remove.get_accessible().set_name(_('Remove Attachment'));
+            remove.connect('clicked', () => {
+                this._attachments.splice(this._attachments.indexOf(part), 1);
+                this._showAttachments();
+                this._onEntryChanged(this.entry);
+            });
+            row.add(remove);
+            this.attachments_box.add(row);
+        }
     }
 
     _onKeyPressEvent(entry, event) {
@@ -498,19 +633,29 @@ const Conversation = GObject.registerClass({
     }
 
     _onSendMessage(entry, signal_id, event) {
+        if (signal_id === Gtk.EntryIconPosition.PRIMARY) {
+            this._chooseAttachment();
+            return;
+        }
         // Don't send empty texts
-        if (!this.entry.text.trim())
+        if (this._loadingAttachments || (!this.entry.text.trim() && !this._attachments.length))
             return;
 
-        // Send the message
-        this.plugin.sendMessage(this.addresses, this.entry.text);
+        const text = this.entry.text;
+        const attachments = this._attachments.map(({size, ...part}) => part);
+        let id;
+        try {
+            const thread = this.plugin.threads[this.thread_id];
+            const subId = thread?.[thread.length - 1]?.sub_id;
+            id = this.plugin.sendMessage(this.addresses, text, 1, false, subId, attachments);
+        } catch (e) { this.status_label.label = e.message; return; }
+        const preview = [text, ...attachments.map(part => part.fileName)].filter(Boolean).join('\n');
 
         // Add a phony message in the pending box
         const message = new Gtk.Label({
-            label: URI.linkify(this.entry.text),
+            label: `${preview}\n${_('Sending…')}`,
             halign: Gtk.Align.END,
             selectable: true,
-            use_markup: true,
             visible: true,
             wrap: true,
             wrap_mode: Pango.WrapMode.WORD_CHAR,
@@ -523,9 +668,24 @@ const Conversation = GObject.registerClass({
         // Notify to reveal the pending box
         this.pending_box.add(message);
         this.notify('has-pending');
+        const pending = {label: message, text: preview};
+        pending.timeout = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
+            pending.timeout = 0;
+            this.status_label.label = _('No confirmation from phone. Check the phone before retrying.');
+            return GLib.SOURCE_REMOVE;
+        });
+        this._pending.set(id, pending);
+        message.connect('destroy', () => {
+            if (pending.timeout) GLib.source_remove(pending.timeout);
+            this._pending.delete(id);
+        });
+        this.status_label.label = _('Sending to phone…');
 
         // Clear the entry
         this.entry.text = '';
+        this._attachments = [];
+        this._showAttachments();
+        this._onEntryChanged(this.entry);
     }
 
     _onSizeAllocate(listbox, allocation) {
@@ -565,7 +725,7 @@ const Conversation = GObject.registerClass({
             });
         }
 
-        return new ConversationMessage(this.contacts[sender], message);
+        return new ConversationMessage(this.contacts[sender], message, this.plugin);
     }
 
     _populateMessages() {
@@ -770,7 +930,7 @@ const ConversationSummary = GObject.registerClass({
         }
 
         // Contact Name & Message body
-        let bodyLabel = message.body.split(/\r|\n/)[0];
+        let bodyLabel = MessageUtils.messagePreview(message).split(/\r|\n/)[0];
         bodyLabel = GLib.markup_escape_text(bodyLabel, -1);
 
         // Ignore the 'read' flag if it's an outgoing message
@@ -1001,8 +1161,7 @@ export const Window = GObject.registerClass({
         for (const [thread_id, thread] of Object.entries(this.plugin.threads)) {
             const message = thread[thread.length - 1];
 
-            // Skip messages without a body (eg. MMS messages without text)
-            if (message.body)
+            if (message && MessageUtils.messagePreview(message))
                 messages[thread_id] = thread[thread.length - 1];
         }
 

@@ -25,6 +25,7 @@
         gjs -m ${package.src}/installed-tests/test-media-video.js
         gjs -m ${package.src}/installed-tests/test-media.js
         gjs -m ${package.src}/installed-tests/test-media-window.js ${package.src}/src/service/plugins/media.js
+        gjs -m ${package.src}/installed-tests/test-messaging.js
         touch "$out"
       '';
     };

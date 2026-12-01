@@ -77,6 +77,35 @@ SPDX-License-Identifier: GPL-2.0-or-later
       </packing>
     </child>
     <child>
+      <object class="GtkLabel" id="status-label">
+        <property name="visible">True</property>
+        <property name="label" translatable="yes">SMS and MMS. Reply to RCS chats from phone notifications.</property>
+        <property name="wrap">True</property>
+        <property name="xalign">0</property>
+        <property name="margin_start">6</property>
+        <property name="margin_end">6</property>
+        <property name="margin_top">6</property>
+        <style><class name="dim-label"/></style>
+      </object>
+      <packing>
+        <property name="left_attach">0</property>
+        <property name="top_attach">1</property>
+      </packing>
+    </child>
+    <child>
+      <object class="GtkBox" id="attachments-box">
+        <property name="visible">True</property>
+        <property name="orientation">vertical</property>
+        <property name="spacing">3</property>
+        <property name="margin_start">6</property>
+        <property name="margin_end">6</property>
+      </object>
+      <packing>
+        <property name="left_attach">0</property>
+        <property name="top_attach">2</property>
+      </packing>
+    </child>
+    <child>
       <object class="GtkEntry" id="entry">
         <property name="visible">True</property>
         <property name="can_focus">True</property>
@@ -86,6 +115,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <property name="margin_top">6</property>
         <property name="margin_bottom">6</property>
         <property name="caps_lock_warning">False</property>
+        <property name="primary_icon_name">mail-attachment-symbolic</property>
+        <property name="primary_icon_tooltip_text" translatable="yes">Attach Files</property>
         <property name="secondary_icon_name">sms-send</property>
         <property name="secondary_icon_sensitive">False</property>
         <property name="secondary_icon_tooltip_text" translatable="yes">Send Message</property>
@@ -103,7 +134,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
       </object>
       <packing>
         <property name="left_attach">0</property>
-        <property name="top_attach">1</property>
+        <property name="top_attach">3</property>
       </packing>
     </child>
   </template>

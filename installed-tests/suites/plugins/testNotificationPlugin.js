@@ -254,6 +254,19 @@ describe('The notification plugin', function () {
         expect(localPlugin.device.sendPacket).toHaveBeenCalled();
     });
 
+    it('preserves Google and OnePlus phone-app replies instead of sending SMS', async function () {
+        for (const app of ['com.google.android.apps.messaging', 'com.android.mms', 'com.heytap.mms']) {
+            remotePlugin.device.showNotification.calls.reset();
+            await remotePlugin._receiveNotification({
+                body: {...Notifications.withoutIcon, id: `0|${app}|123`, requestReplyId: 'live-phone-reply'},
+                hasPayload: () => false,
+            });
+            const notification = remotePlugin.device.showNotification.calls.mostRecent().args[0];
+            expect(notification.action.name).toBe('replyNotification');
+            expect(notification.action.parameter.deepUnpack()[0]).toBe('live-phone-reply');
+        }
+    });
+
     it('can withdraw local notifications', async function () {
         const id = GLib.uuid_string_random();
 

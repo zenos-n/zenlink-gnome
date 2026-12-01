@@ -557,10 +557,13 @@ const NotificationPlugin = GObject.registerClass({
             } else if (_isSmsNotification(packet)) {
                 title = packet.body.title;
                 body = packet.body.text;
-                action = {
-                    name: 'replySms',
-                    parameter: new GLib.Variant('s', packet.body.title),
-                };
+                // Preserve the phone app's reply action, including its RCS transport.
+                if (!packet.body.requestReplyId) {
+                    action = {
+                        name: 'replySms',
+                        parameter: new GLib.Variant('s', packet.body.title),
+                    };
+                }
 
                 if (icon === null)
                     icon = new Gio.ThemedIcon({name: 'sms-symbolic'});

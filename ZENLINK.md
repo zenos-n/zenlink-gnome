@@ -1,5 +1,26 @@
 # ZenLink desktop extension
 
+## SMS, MMS and RCS replies
+
+Messaging supports SMS, MMS attachments (including attachment-only messages),
+group MMS replies and the conversation's SIM selection. Use the paperclip in the
+composer to attach files; incoming attachments have previews where available and
+a Save action. Outgoing files are limited to 10 parts and 3 MiB total; carriers
+may impose smaller limits or charge for MMS. Phone acceptance is shown separately
+from carrier delivery, which is not confirmed by this interface.
+
+RCS text replies use OnePlus Messages or Google Messages' live notification
+reply action. Enable ZenLink notification access and notification sharing for
+the messaging app. The phone app selects its transport and retains its own SMS
+fallback settings. ZenLink does not silently substitute its SMS sender for a
+notification reply. This does not provide RCS history, new RCS conversations,
+RCS file sending, read receipts or typing indicators. Stock Android restricts
+the RCS single-registration APIs to privileged, carrier-certified apps:
+https://source.android.com/docs/core/connect/ims-single-registration
+
+Both the Android and desktop builds are needed for validation/status reporting.
+No change of default messaging app or root access is required.
+
 Fork of https://github.com/GSConnect/gnome-shell-extension-gsconnect, based on
 upstream tag `v72`. Full upstream Git history has been fetched. The imported
 snapshot is preserved on branch `snapshot-import`; development is on `zenlink`.

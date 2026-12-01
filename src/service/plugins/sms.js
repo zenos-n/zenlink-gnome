@@ -10,19 +10,23 @@ import Plugin from '../plugin.js';
 import LegacyMessagingDialog from '../ui/legacyMessaging.js';
 import * as Messaging from '../ui/messaging.js';
 import SmsURI from '../utils/uri.js';
+import Config from '../../config.js';
+import * as MessageUtils from '../utils/messaging.js';
 
 
 export const Metadata = {
-    label: _('SMS'),
-    description: _('Send and read SMS of the paired device and be notified of new SMS'),
+    label: _('SMS and MMS'),
+    description: _('Read messages, send MMS attachments and reply to groups on your paired phone'),
     id: 'org.zenos.ZenLink.Plugin.SMS',
     incomingCapabilities: [
         'kdeconnect.sms.messages',
+        'kdeconnect.sms.attachment_file',
     ],
     outgoingCapabilities: [
         'kdeconnect.sms.request',
         'kdeconnect.sms.request_conversation',
         'kdeconnect.sms.request_conversations',
+        'kdeconnect.sms.request_attachment',
     ],
     actions: {
         // SMS Actions
@@ -133,6 +137,9 @@ export const MessageBox = {
  */
 const SMSPlugin = GObject.registerClass({
     GTypeName: 'ZenLinkSMSPlugin',
+    Signals: {
+        'send-status': {param_types: [GObject.TYPE_STRING, GObject.TYPE_STRING, GObject.TYPE_STRING]},
+    },
     Properties: {
         'threads': GObject.param_spec_variant(
             'threads',
@@ -149,6 +156,8 @@ const SMSPlugin = GObject.registerClass({
         super._init(device, 'sms');
 
         this.cacheProperties(['_threads']);
+        this._version = 1;
+        this._attachments = new Map();
     }
 
     get threads() {
@@ -198,7 +207,16 @@ const SMSPlugin = GObject.registerClass({
     handlePacket(packet) {
         switch (packet.type) {
             case 'kdeconnect.sms.messages':
+                this._version = packet.body.version === 2 ? 2 : 1;
+                if (packet.body.sendStatus) {
+                    const {requestId, status, message} = packet.body.sendStatus;
+                    if (typeof requestId === 'string' && ['accepted', 'failed'].includes(status))
+                        this.emit('send-status', requestId, status, String(message || ''));
+                }
                 this._handleMessages(packet.body.messages);
+                break;
+            case 'kdeconnect.sms.attachment_file':
+                this._receiveAttachment(packet);
                 break;
         }
     }
@@ -282,7 +300,9 @@ const SMSPlugin = GObject.registerClass({
                 continue;
 
             // If the message exists, just update it
-            const cacheMessage = cache.find(m => m.date === message.date);
+            const cacheMessage = cache.find(m => m._id !== undefined && message._id !== undefined
+                ? m._id === message._id && Array.isArray(m.attachments) === Array.isArray(message.attachments)
+                : m.date === message.date);
 
             if (cacheMessage) {
                 Object.assign(cacheMessage, message);
@@ -363,6 +383,67 @@ const SMSPlugin = GObject.registerClass({
         });
     }
 
+    getAttachment(part) {
+        const key = MessageUtils.attachmentKey(part);
+        if (this._attachments.has(key)) return this._attachments.get(key).promise;
+        if (!this.device.connected) return Promise.reject(new Error(_('Phone is disconnected.')));
+        if (this._attachments.size >= 10) return Promise.reject(new Error(_('Too many attachment downloads.')));
+        const pending = {key, part, transfer: null};
+        pending.promise = new Promise((resolve, reject) => {
+            pending.resolve = resolve;
+            pending.reject = reject;
+        });
+        pending.timeout = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
+            pending.timeout = 0;
+            pending.transfer?.cancel();
+            this._attachments.delete(key);
+            pending.reject(new Error(_('Attachment download timed out. Try again.')));
+            return GLib.SOURCE_REMOVE;
+        });
+        this._attachments.set(key, pending);
+        this.device.sendPacket({type: 'kdeconnect.sms.request_attachment', body: {
+            part_id: part.part_id, unique_identifier: part.unique_identifier,
+        }});
+        return pending.promise;
+    }
+
+    async _receiveAttachment(packet) {
+        const pending = [...this._attachments.values()].find(p =>
+            p.part.unique_identifier === packet.body.filename &&
+            (packet.body.part_id === undefined || p.part.part_id === packet.body.part_id));
+        if (!pending || pending.transfer || !packet.hasPayload() ||
+            packet.payloadSize <= 0 || packet.payloadSize > MessageUtils.MAX_DOWNLOAD_BYTES) {
+            this.device.rejectTransfer(packet);
+            if (pending && !pending.transfer) {
+                if (pending.timeout) GLib.source_remove(pending.timeout);
+                this._attachments.delete(pending.key);
+                pending.reject(new Error(_('Phone returned an invalid or oversized attachment.')));
+            }
+            return;
+        }
+        const directory = GLib.build_filenamev([Config.CACHEDIR, 'mms']);
+        let file;
+        try {
+            GLib.mkdir_with_parents(directory, 0o700);
+            const name = GLib.path_get_basename(packet.body.filename).replace(/[\\\x00-\x1f]/g, '_');
+            file = Gio.File.new_for_path(GLib.build_filenamev([directory, `${GLib.uuid_string_random()}-${name}`]));
+            pending.transfer = this.device.createTransfer();
+            pending.transfer.addFile(packet, file);
+            await pending.transfer.start();
+            if (this._attachments.get(pending.key) !== pending) {
+                file.delete_async(GLib.PRIORITY_DEFAULT, null, null);
+                return;
+            }
+            pending.resolve(file);
+        } catch (e) {
+            if (file) file.delete_async(GLib.PRIORITY_DEFAULT, null, null);
+            pending.reject(e);
+        } finally {
+            if (pending.timeout) GLib.source_remove(pending.timeout);
+            this._attachments.delete(pending.key);
+        }
+    }
+
     /**
      * A notification action for replying to SMS messages (or missed calls).
      *
@@ -400,29 +481,16 @@ const SMSPlugin = GObject.registerClass({
      * @param {boolean} [forceSms] - Whether to force SMS
      * @param {number} [subId] - The SIM card to use
      */
-    sendMessage(addresses, messageBody, event = 1, forceSms = false, subId = undefined) {
-        // TODO: waiting on support in kdeconnect-android
-        // if (this._version === 1) {
+    sendMessage(addresses, messageBody, event = 1, forceSms = false, subId = undefined, attachments = []) {
+        if (!this.device.connected) throw new Error(_('Phone is disconnected.'));
+        const body = MessageUtils.messageRequest(addresses, messageBody, attachments, subId, this._version);
+        const requestId = GLib.uuid_string_random();
+        body.requestId = requestId;
         this.device.sendPacket({
             type: 'kdeconnect.sms.request',
-            body: {
-                sendSms: true,
-                phoneNumber: addresses[0].address,
-                messageBody: messageBody,
-            },
+            body,
         });
-        // } else if (this._version === 2) {
-        //     this.device.sendPacket({
-        //         type: 'kdeconnect.sms.request',
-        //         body: {
-        //             version: 2,
-        //             addresses: addresses,
-        //             messageBody: messageBody,
-        //             forceSms: forceSms,
-        //             sub_id: subId
-        //         }
-        //     });
-        // }
+        return requestId;
     }
 
     /**
@@ -526,6 +594,12 @@ const SMSPlugin = GObject.registerClass({
     }
 
     destroy() {
+        for (const pending of this._attachments.values()) {
+            if (pending.timeout) GLib.source_remove(pending.timeout);
+            pending.transfer?.cancel();
+            pending.reject(new Error(_('Messaging was closed.')));
+        }
+        this._attachments.clear();
         if (this._window !== undefined)
             this._window.destroy();
 
