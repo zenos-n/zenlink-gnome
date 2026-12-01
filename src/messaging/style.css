@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Chat presentation adapted from Monogram Desktop assets/style.css (NOTICE.md).
+ * Native Adwaita colors and window chrome stay in charge. */
+.chat-sidebar { background: @sidebar_bg_color; color: @sidebar_fg_color; }
+.chat-list { background: transparent; }
+.chat-list row { border-radius: 10px; margin: 1px 8px; padding: 10px 8px; }
+.chat-list row:selected { background: alpha(@window_fg_color, .10); color: @window_fg_color; }
+.chat-list row:hover { background: alpha(@window_fg_color, .05); }
+.chat-preview { font-size: .9em; opacity: .65; }
+.chat-time { font-size: .8em; opacity: .55; }
+.chat-name { font-weight: 650; }
+.sidebar-status { margin: 6px 12px 12px; font-size: .9em; }
+.conversation-view, .conversation-view headerbar { background: @view_bg_color; color: @view_fg_color; }
+.messages { padding: 12px 8px; background: transparent; }
+.messages row, .messages row:hover { background: transparent; padding: 0; }
+.message-bubble { background: @card_bg_color; border-radius: 16px 16px 16px 5px; padding: 10px 13px 7px; box-shadow: 0 1px 2px alpha(black,.08); }
+.message-bubble.own { background: mix(@card_bg_color,@accent_bg_color,.16); border-radius: 16px 16px 5px 16px; }
+.message-author { color: @accent_color; font-weight: bold; font-size: .9em; }
+.message-meta { color: alpha(@window_fg_color,.65); font-size: .8em; }
+.composer-shell { color: @view_fg_color; background: @view_bg_color; padding: 10px 16px 12px; }
+.composer { background: @card_bg_color; border-radius: 12px; padding: 4px 8px; outline: 2px solid transparent; outline-offset: -2px; }
+.composer:focus-within { outline-color: alpha(@accent_color,.5); }
+.composer scrolledwindow, .composer textview, .composer textview text { background: transparent; border: none; box-shadow: none; outline: none; }
+.send { border-radius: 50%; min-width: 36px; min-height: 36px; padding: 0; }
+.file-chip { background: alpha(@accent_bg_color,.10); border-radius: 10px; padding: 5px 10px; }
+.attachment-file { min-width: 0; }
+.composer-status { font-size: .85em; }

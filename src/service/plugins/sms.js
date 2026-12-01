@@ -7,8 +7,6 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 
 import Plugin from '../plugin.js';
-import LegacyMessagingDialog from '../ui/legacyMessaging.js';
-import * as Messaging from '../ui/messaging.js';
 import SmsURI from '../utils/uri.js';
 import Config from '../../config.js';
 import * as MessageUtils from '../utils/messaging.js';
@@ -158,6 +156,7 @@ const SMSPlugin = GObject.registerClass({
         this.cacheProperties(['_threads']);
         this._version = 1;
         this._attachments = new Map();
+        this.device.messaging.attachSMS(this);
     }
 
     get threads() {
@@ -168,26 +167,7 @@ const SMSPlugin = GObject.registerClass({
     }
 
     get window() {
-        if (this.settings.get_boolean('legacy-sms')) {
-            return new LegacyMessagingDialog({
-                device: this.device,
-                plugin: this,
-            });
-        }
-
-        if (this._window === undefined) {
-            this._window = new Messaging.Window({
-                application: Gio.Application.get_default(),
-                device: this.device,
-                plugin: this,
-            });
-
-            this._window.connect('destroy', () => {
-                this._window = undefined;
-            });
-        }
-
-        return this._window;
+        return this.device.messaging;
     }
 
     clearCache() {
@@ -501,28 +481,8 @@ const SMSPlugin = GObject.registerClass({
      * @param {string} url - The link to be shared
      */
     shareSms(url) {
-        // Legacy Mode
-        if (this.settings.get_boolean('legacy-sms')) {
-            const window = this.window;
-            window.present();
-            window.setMessage(url);
-
-        // If there are active threads, show the chooser dialog
-        } else if (Object.values(this.threads).length > 0) {
-            const window = new Messaging.ConversationChooser({
-                application: Gio.Application.get_default(),
-                device: this.device,
-                message: url,
-                plugin: this,
-            });
-
-            window.present();
-
-        // Otherwise show the window and wait for a contact to be chosen
-        } else {
-            this.window.present();
-            this.window.setMessage(url, true);
-        }
+        this.window.setMessage(url);
+        this.window.present();
     }
 
     /**
@@ -545,16 +505,7 @@ const SMSPlugin = GObject.registerClass({
             const addresses = uri.recipients.map(number => {
                 return {address: number.toPhoneNumber()};
             });
-            const contacts = this.device.contacts.lookupAddresses(addresses);
-
-            // Present the window and show the conversation
-            const window = this.window;
-            window.present();
-            window.setContacts(contacts);
-
-            // Set the outgoing message if the uri has a body variable
-            if (uri.body)
-                window.setMessage(uri.body);
+            this.window.compose(addresses, uri.body || '');
         } catch (e) {
             debug(e, `${this.device.name}: "${uri}"`);
         }
@@ -594,6 +545,7 @@ const SMSPlugin = GObject.registerClass({
     }
 
     destroy() {
+        this.device._messaging?.detachSMS(this);
         for (const pending of this._attachments.values()) {
             if (pending.timeout) GLib.source_remove(pending.timeout);
             pending.transfer?.cancel();

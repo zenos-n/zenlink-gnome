@@ -310,11 +310,11 @@ export class TestRig {
      * @param {boolean} [dirs] - Whether to isolate user directories
      */
     constructor(dirs = true) {
-        this.localService = new ChannelService({id: 'local-service'});
+        this.localService = new ChannelService({id: '11111111111111111111111111111111'});
         this.localDevice = null;
         this.localChannel = null;
 
-        this.remoteService = new ChannelService({id: 'remote-service'});
+        this.remoteService = new ChannelService({id: '22222222222222222222222222222222'});
         this.remoteDevice = null;
         this.remoteChannel = null;
 

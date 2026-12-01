@@ -470,9 +470,6 @@ export const Panel = GObject.registerClass({
         this.actions.add_action(settings.create_action('receive-files'));
         this.actions.add_action(settings.create_action('launch-urls'));
 
-        settings = this.pluginSettings('sms');
-        this.actions.add_action(settings.create_action('legacy-sms'));
-
         settings = this.pluginSettings('systemvolume');
         this.actions.add_action(settings.create_action('share-sinks'));
 

@@ -29,6 +29,7 @@ option(
 )
 
 # External program paths
+option('messaging_executable', type: 'string', value: '', description: 'GTK4 messaging frontend executable')
 # NOTE: these are only useful for distributions like NixOS that don't use PATH
 option(
   'ffmpeg_path',

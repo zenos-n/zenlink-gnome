@@ -54,6 +54,11 @@ SPDX-License-Identifier: GPL-2.0-or-later
   </schema>
 
   <!-- Device Settings -->
+  <schema id="org.zenos.ZenLink.Messaging">
+    <key name="window-size" type="(ii)"><default>(960, 680)</default></key>
+    <key name="window-maximized" type="b"><default>false</default></key>
+    <key name="drafts" type="a{ss}"><default>{}</default></key>
+  </schema>
   <schema id="org.zenos.ZenLink.Device">
     <key name="certificate-pem" type="s">
       <default>""</default>

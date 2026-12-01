@@ -1,6 +1,7 @@
 { pkgs, ... }:
 
 let
+  messaging = import ./messaging.nix { inherit pkgs; };
   workspace = import ../workspace/package.nix { inherit pkgs; };
   workspaceSupported = pkgs.mutter.version != "50.4" || (pkgs.mutter.zenosTouchFocusGuard or false);
 in pkgs.stdenv.mkDerivation (finalAttrs: {
@@ -31,6 +32,7 @@ in pkgs.stdenv.mkDerivation (finalAttrs: {
   ];
 
   mesonFlags = [
+    "-Dmessaging_executable=${messaging}/bin/zenlink-messages"
     "-Dworkspace_bindir=${workspace}/bin"
     "-Dworkspace_mutter_library=${pkgs.mutter}/lib/libmutter-${pkgs.mutter.libmutter_api_version}.so.0.0.0"
     "-Dworkspace_supported=${if workspaceSupported then "true" else "false"}"
@@ -77,9 +79,11 @@ in pkgs.stdenv.mkDerivation (finalAttrs: {
     mkdir -p "$out/bin"
     makeWrapper "$extensionDir/service/daemon.js" "$out/bin/zenlink"
     makeWrapper "$extensionDir/zenlink-preferences" "$out/bin/zenlink-preferences"
+    ln -s ${messaging}/bin/zenlink-messages "$out/bin/zenlink-messages"
   '';
 
   passthru.workspace = workspace;
+  passthru.messaging = messaging;
   passthru.workspaceSupported = workspaceSupported;
   passthru.workspaceMutter = pkgs.mutter;
   passthru.extensionUuid = "zenlink@zenos-n.github.io";

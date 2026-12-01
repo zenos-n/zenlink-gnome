@@ -10,6 +10,7 @@ import Config from '../config.js';
 import * as Components from './components/index.js';
 import * as Core from './core.js';
 import plugins from './plugins/index.js';
+import MessagingBridge from './utils/messagingBridge.js';
 
 const ALLOWED_TIMESTAMP_TIME_DIFFERENCE_SECONDS = 1800; // 30 min
 
@@ -170,6 +171,11 @@ const Device = GObject.registerClass({
         const lastConnection = this.settings.get_string('last-connection');
 
         return lastConnection.split('://')[0];
+    }
+
+    get messaging() {
+        if (!this._messaging) this._messaging = new MessagingBridge(this, Config);
+        return this._messaging;
     }
 
     get contacts() {
@@ -1119,6 +1125,7 @@ const Device = GObject.registerClass({
     }
 
     destroy() {
+        if (this._messaging) this._messaging.destroy();
         // Drop the default contacts store if we were using it
         if (this._contacts !== undefined)
             this._contacts = Components.release('contacts');

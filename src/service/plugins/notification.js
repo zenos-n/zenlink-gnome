@@ -11,7 +11,6 @@ import * as Components from '../components/index.js';
 import * as Core from '../core.js';
 import Config from '../../config.js';
 import Plugin from '../plugin.js';
-import ReplyDialog from '../ui/notification.js';
 
 
 export const Metadata = {
@@ -292,8 +291,10 @@ const NotificationPlugin = GObject.registerClass({
      */
     _handleNotification(packet) {
         // A report that a remote notification has been dismissed
-        if (packet.body.hasOwnProperty('isCancel'))
+        if (packet.body.hasOwnProperty('isCancel')) {
+            this.device._messaging?.removeReply(packet.body.id);
             this.device.hideNotification(packet.body.id);
+        }
 
         // A normal, remote notification
         else
@@ -509,6 +510,8 @@ const NotificationPlugin = GObject.registerClass({
      */
     async _receiveNotification(packet) {
         try {
+            if (packet.body.requestReplyId) this.device.messaging.trackReply(packet.body);
+            else this.device._messaging?.removeReply(packet.body.id);
             // Set defaults
             let action = null;
             let buttons = [];
@@ -644,13 +647,7 @@ const NotificationPlugin = GObject.registerClass({
 
         // If the message has no content, open a dialog for the user to add one
         if (!message) {
-            const dialog = new ReplyDialog({
-                device: this.device,
-                uuid: uuid,
-                notification: notification,
-                plugin: this,
-            });
-            dialog.present();
+            this.device.messaging.openReply(uuid, notification);
 
         // Otherwise just send the reply
         } else {
@@ -681,6 +678,10 @@ const NotificationPlugin = GObject.registerClass({
     }
 
     destroy() {
+        if (this.device._messaging) {
+            this.device._messaging.replies.clear();
+            this.device._messaging.changed();
+        }
         this.settings.disconnect(this._applicationsChangedId);
 
         if (this._listener !== undefined) {

@@ -30,6 +30,27 @@ With ZenLink you can securely connect to mobile devices and other desktops to:
 Please see the **[Wiki][wiki]** for more information about
 **[Features][features]** and **[Help][help]**.
 
+## Desktop messaging
+
+Messages and notification replies open a compact GTK4/libadwaita window inspired
+by [Monogram Desktop](https://github.com/doromiert/monogram-desktop). It includes
+search, unread filtering, contact selection, group SMS/MMS, attachment previews
+and saving, drafts, and a multiline composer. The layout collapses to one pane
+in narrow windows. Stories, stickers and Monero are omitted.
+
+The paired-device service keeps handling transport and permissions. Phone-app
+replies preserve the original notification action (including Google and OnePlus
+Messages RCS replies); they provide live text replies, not RCS history or new
+RCS conversations. Send status reports phone acceptance, not carrier delivery.
+Attachments retain the existing 10-file/3-MiB send bound and carrier limits.
+
+`nix build` includes the extension and the separate GTK4 frontend; `nix build
+.#messages` builds only the frontend. `nix build
+.#checks.x86_64-linux.messaging-ui` runs isolated IPC and native UI checks with
+synthetic phones, 5,000 threads, slow attachment I/O, and narrow/dark/HiDPI views.
+Open Messages using the paired phone's action; `zenlink-messages --device ID`
+also opens that phone's window. [Attribution and license](src/messaging/NOTICE.md).
+
 ## Project Status
 
 ZenLink is now under the GitHub organisation [ZenLink][gsconnect-org].

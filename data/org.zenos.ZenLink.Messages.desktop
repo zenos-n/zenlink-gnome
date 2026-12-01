@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZenLink Messages
+Comment=Your phone’s messages
+Exec=zenlink-messages
+Icon=org.zenos.ZenLink
+NoDisplay=true
+Categories=Network;InstantMessaging;GTK;
+StartupNotify=true
