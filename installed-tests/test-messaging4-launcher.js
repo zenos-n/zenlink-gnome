@@ -11,7 +11,12 @@ const binary = GLib.getenv('ZENLINK_MESSAGING_EXEC');
 let failure, process, visible = 0;
 const getState = phone.bridge.GetState.bind(phone.bridge);
 phone.bridge.GetState = () => { visible = GLib.get_monotonic_time(); return getState(); };
-const launch = () => Gio.Subprocess.new([binary, '--device', ID], Gio.SubprocessFlags.NONE);
+const launch = () => {
+    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+    // The package must supply its own typelibs and compiled settings schemas.
+    for (const name of ['GI_TYPELIB_PATH', 'GSETTINGS_SCHEMA_DIR', 'LD_LIBRARY_PATH']) launcher.unsetenv(name);
+    return launcher.spawnv([binary, '--device', ID]);
+};
 (async () => {
     try {
         const start = GLib.get_monotonic_time();

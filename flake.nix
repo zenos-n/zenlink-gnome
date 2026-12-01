@@ -36,6 +36,7 @@
           dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- gjs -m ${self}/installed-tests/test-messaging-bridge.js
           xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- gjs -m ${self}/installed-tests/test-messaging4-ui.js
           ZENLINK_UI_DARK=1 ZENLINK_UI_WIDTH=420 GDK_SCALE=2 xvfb-run -a -s '-screen 0 1920x1600x24' dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- gjs -m ${self}/installed-tests/test-messaging4-ui.js
+          test -f ${package.messaging}/share/glib-2.0/schemas/gschemas.compiled
           ZENLINK_MESSAGING_EXEC=${package.messaging}/bin/zenlink-messages xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- gjs -m ${self}/installed-tests/test-messaging4-launcher.js
           touch "$out"
         '';

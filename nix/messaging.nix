@@ -10,7 +10,7 @@ pkgs.stdenvNoCC.mkDerivation {
       ../data/icons/org.zenos.ZenLink.svg
     ];
   };
-  nativeBuildInputs = with pkgs; [ wrapGAppsHook4 glib makeWrapper ];
+  nativeBuildInputs = with pkgs; [ wrapGAppsHook4 glib gobject-introspection makeWrapper ];
   buildInputs = with pkgs; [ gjs gtk4 libadwaita gdk-pixbuf ];
   dontBuild = true;
   installPhase = ''
@@ -20,6 +20,7 @@ pkgs.stdenvNoCC.mkDerivation {
     cp data/icons/org.zenos.ZenLink.svg "$out/share/icons/hicolor/scalable/apps/"
     cp -R src "$out/share/zenlink/"
     cp data/org.zenos.ZenLink.gschema.xml "$out/share/glib-2.0/schemas/"
+    glib-compile-schemas "$out/share/glib-2.0/schemas"
     makeWrapper ${pkgs.gjs}/bin/gjs "$out/bin/zenlink-messages" \
       --add-flags "-m $out/share/zenlink/src/messaging/main.js"
   '';
