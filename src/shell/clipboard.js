@@ -63,12 +63,12 @@ const TEXT_MIMETYPES = [
  */
 export const Clipboard = GObject.registerClass({
     GTypeName: 'ZenLinkShellClipboard',
-}, class ZenLinkShellClipboard extends GjsPrivate.DBusImplementation {
+}, class ZenLinkShellClipboard extends GObject.Object {
 
     _init(params = {}) {
-        super._init({
-            g_interface_info: DBUS_INFO,
-        });
+        super._init(params);
+        // GJS 1.90 makes DBusImplementation final; own it instead of subclassing it.
+        this._dbus = new GjsPrivate.DBusImplementation({g_interface_info: DBUS_INFO});
 
         this._transferring = false;
 
@@ -80,7 +80,7 @@ export const Clipboard = GObject.registerClass({
         );
 
         // Prepare DBus interface
-        this._handleMethodCallId = this.connect(
+        this._handleMethodCallId = this._dbus.connect(
             'handle-method-call',
             this._onHandleMethodCall.bind(this)
         );
@@ -114,7 +114,7 @@ export const Clipboard = GObject.registerClass({
          * we'll end up with the previous selection's content.
          */
         GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-            this.emit_signal('OwnerChange', null);
+            this._dbus.emit_signal('OwnerChange', null);
             this._transferring = false;
 
             return GLib.SOURCE_REMOVE;
@@ -123,7 +123,7 @@ export const Clipboard = GObject.registerClass({
 
     _onBusAcquired(connection, name) {
         try {
-            this.export(connection, DBUS_PATH);
+            this._dbus.export(connection, DBUS_PATH);
         } catch (e) {
             logError(e);
         }
@@ -131,7 +131,7 @@ export const Clipboard = GObject.registerClass({
 
     _onNameLost(connection, name) {
         try {
-            this.unexport();
+            this._dbus.unexport();
         } catch (e) {
             logError(e);
         }
@@ -346,9 +346,9 @@ export const Clipboard = GObject.registerClass({
         }
 
         if (this._handleMethodCallId > 0) {
-            this.disconnect(this._handleMethodCallId);
+            this._dbus.disconnect(this._handleMethodCallId);
             this._handleMethodCallId = 0;
-            this.unexport();
+            this._dbus.unexport();
         }
     }
 });
