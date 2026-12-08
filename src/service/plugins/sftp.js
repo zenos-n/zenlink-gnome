@@ -263,16 +263,25 @@ const SFTPPlugin = GObject.registerClass({
     }
 
     /**
-     * Remove all host keys from ~/.ssh/known_hosts for {@link host} in the
+     * Remove all host keys from the user's known_hosts file for {@link host} in the
      * port range used by KDE Connect (1739-1764).
      *
      * @param {string} host - A hostname or IP address
      */
     async _removeHostKey(host) {
+        // ssh-keygen ignores ssh_config, including ZenFS's UserKnownHostsFile.
+        const knownHosts = [
+            GLib.build_filenamev([GLib.get_user_config_dir(), 'ssh', 'known_hosts']),
+            GLib.build_filenamev([GLib.get_home_dir(), '.ssh', 'known_hosts']),
+        ].find(path => GLib.file_test(path, GLib.FileTest.IS_REGULAR));
+        if (knownHosts === undefined)
+            return;
+
         for (let port = 1739; port <= 1764; port++) {
             try {
                 const ssh_keygen = this._launcher.spawnv([
                     Config.SSHKEYGEN_PATH,
+                    '-f', knownHosts,
                     '-R',
                     `[${host}]:${port}`,
                 ]);

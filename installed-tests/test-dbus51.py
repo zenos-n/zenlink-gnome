@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory(prefix="zenlink-dbus51-") as temporary:
     bus = ["dbus-run-session"]
     if len(sys.argv) > 2:
         bus.append("--config-file=" + sys.argv[2])
+    subprocess.run([sys.argv[1], "-m",
+                    str(Path(__file__).with_name("test-sftp-known-hosts.js"))],
+                   env=environment, check=True, timeout=10)
     subprocess.run([*bus, "--", sys.argv[1], "-m",
                     str(Path(__file__).with_suffix(".js"))], env=environment,
                    check=True, timeout=20)
