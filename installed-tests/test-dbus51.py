@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory(prefix="zenlink-dbus51-") as temporary:
         GIO_USE_VFS="local", GSETTINGS_BACKEND="memory",
         ZENLINK_TEST_CLIPBOARD=str(root / "clipboard"),
     )
-    subprocess.run(["dbus-run-session", "--", sys.argv[1], "-m",
+    bus = ["dbus-run-session"]
+    if len(sys.argv) > 2:
+        bus.append("--config-file=" + sys.argv[2])
+    subprocess.run([*bus, "--", sys.argv[1], "-m",
                     str(Path(__file__).with_suffix(".js"))], env=environment,
                    check=True, timeout=20)

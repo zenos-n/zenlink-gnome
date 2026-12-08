@@ -86,7 +86,7 @@ in pkgs.stdenv.mkDerivation (finalAttrs: {
   nativeInstallCheckInputs = [ pkgs.python3 pkgs.dbus ];
   installCheckPhase = ''
     runHook preInstallCheck
-    python3 "$NIX_BUILD_TOP/$sourceRoot/installed-tests/test-dbus51.py" ${pkgs.gjs}/bin/gjs
+    python3 "$NIX_BUILD_TOP/$sourceRoot/installed-tests/test-dbus51.py" ${pkgs.gjs}/bin/gjs ${pkgs.dbus}/share/dbus-1/session.conf
     runHook postInstallCheck
   '';
 
