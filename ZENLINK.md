@@ -71,3 +71,12 @@ login is required to load changed extension code. Pairing data is preserved.
 Source and PC-only validation details are in workspace/README.md. Native code
 is MIT licensed; ZenLink shell/service integration retains its respective
 SPDX notices. HDR panoramas are CC0 with attribution alongside the assets.
+
+### GNOME 51 D-Bus compatibility
+
+The service uses GSConnect's `DBus.wrapObject` implementation from upstream
+commit `61cc76b966f95a19d396fe0fc42a755fcb902bd4` (GNOME 51 work in
+https://github.com/GSConnect/gnome-shell-extension-gsconnect/pull/2192).
+Its original GSConnect attribution and GPL-2.0-or-later license are retained.
+The standalone wl-clipboard portal uses composition for the same final-type
+restriction in GJS 1.90. Never subclass `GjsPrivate.DBusImplementation`.

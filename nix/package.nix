@@ -82,6 +82,14 @@ in pkgs.stdenv.mkDerivation (finalAttrs: {
     ln -s ${messaging}/bin/zenlink-messages "$out/bin/zenlink-messages"
   '';
 
+  doInstallCheck = true;
+  nativeInstallCheckInputs = [ pkgs.python3 pkgs.dbus ];
+  installCheckPhase = ''
+    runHook preInstallCheck
+    python3 installed-tests/test-dbus51.py ${pkgs.gjs}/bin/gjs
+    runHook postInstallCheck
+  '';
+
   passthru.workspace = workspace;
   passthru.messaging = messaging;
   passthru.workspaceSupported = workspaceSupported;
